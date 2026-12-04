@@ -955,6 +955,20 @@ let penLayerFor = null; // the stroke the frozen layer was built around
 let penPredicted = null; // where the stylus is predicted to be next: drawn, never stored
 function invalidatePenLayer() { penLayerFor = null; }
 
+// A restored context comes back blank and with default settings: redraw the
+// board, rebuild the frozen pen layer, and reload the page's bitmap ink.
+canvas.addEventListener('contextrestored', () => render());
+penLayer.addEventListener('contextrestored', () => { invalidatePenLayer(); render(); });
+inkCanvas.addEventListener('contextrestored', () => {
+  inkCtx.lineCap = 'round';
+  inkCtx.lineJoin = 'round';
+  const page = pages[currentPage];
+  if (!page || !page.ink) { render(); return; }
+  const img = new Image();
+  img.onload = () => { inkCtx.clearRect(0, 0, W, H); inkCtx.drawImage(img, 0, 0, W, H); render(); };
+  img.src = page.ink;
+});
+
 // A short line from the stroke's last point through the browser's predicted
 // stylus positions, so the ink keeps up with the Pencil tip. It is redrawn
 // from scratch each frame, so a wrong guess simply vanishes.
@@ -974,9 +988,19 @@ function drawPredicted(c, s) {
   c.restore();
 }
 
+// The browser resets a canvas's drawing state, transform included, when it
+// loses and restores the context (a Mac waking from sleep, a GPU reset). The
+// transform is set again on every frame: with it gone, the board would draw
+// at half size on a 2x screen.
+function setBoardTransform(c) {
+  c.setTransform(c.canvas.width / W, 0, 0, c.canvas.height / H, 0, 0);
+}
+
 function render() {
+  setBoardTransform(ctx);
   if (isDrawing && currentTool === 'pen' && activeStroke && shapes[shapes.length - 1] === activeStroke) {
     if (penLayerFor !== activeStroke) {
+      setBoardTransform(penLayerCtx);
       paintBoard(penLayerCtx, activeStroke);
       penLayerFor = activeStroke;
     }

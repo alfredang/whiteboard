@@ -54,7 +54,7 @@ Whiteboard is a lightweight, zero-dependency drawing application designed for cl
 | **Undo** | Per-page undo history (Ctrl/Cmd+Z, up to 30 states) |
 | **PDF export** | All pages exported as a single landscape PDF document |
 | **Auto-save** | Pages persist to `localStorage` across refreshes |
-| **Mouse, touch and stylus** | Pointer events throughout, so strokes continue when the cursor leaves the canvas, and the canvas renders sharply on high-DPI screens |
+| **Mouse, touch and stylus** | Pointer events throughout, so strokes continue when the cursor leaves the canvas, and the canvas renders sharply on high-DPI screens. The board keeps its full size when the browser resets the canvas (a Mac waking from sleep, a GPU reset), so a long live session never shrinks into a corner |
 | **Responsive layout** | Adapts to any screen size with smooth animations |
 
 ## Tech Stack
