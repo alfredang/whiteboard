@@ -29,7 +29,8 @@ const swatchGrid = document.getElementById('swatchGrid');
 const colorSwatch = document.getElementById('colorSwatch');
 
 // Logical drawing size. Every coordinate in this file is in these units; the
-// backing store is scaled up for high-DPI screens so ink stays sharp.
+// backing store is scaled up for high-DPI screens so ink stays sharp, and
+// fitBackingStore later matches it to the screen pixels the board covers.
 const W = canvas.width;
 const H = canvas.height;
 const PIXEL_SCALE = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
@@ -611,11 +612,15 @@ function strokePressure(c, pts, color, lw) {
 
 // ─── Brushes ───
 // A freehand stroke's `brush` decides how it is drawn. Strokes without one are
-// ball pen, so older boards (and older clients) read them unchanged. `size`
+// ball pen (STROKE_BRUSH), so older boards (and older clients) read them
+// unchanged. New strokes start with the fine pen (DEFAULT_BRUSH). `size`
 // scales the slider value when the stroke is made: the stored lineWidth is the
 // width actually drawn, so selection, scaling and erasing need no special case.
 // `pressure` brushes keep the stylus pressure of each point.
 const BRUSHES = {
+  // Fine pen: one even width and solid ink, with no pressure swell, for the
+  // crispest handwriting.
+  fineliner:   { label: 'Fine pen',    size: 0.8 },
   ballpoint:   { label: 'Ball pen',    size: 1,   pressure: true },
   calligraphy: { label: 'Calligraphy', size: 2.4, pressure: true },
   marker:      { label: 'Marker',      size: 2.4 },
@@ -626,8 +631,9 @@ const BRUSHES = {
   chalk:       { label: 'Chalk',       size: 2.6, grain: { density: 0.72, cell: 2 } },
   sketch:      { label: 'Sketch',      size: 0.6 },
 };
-const DEFAULT_BRUSH = 'ballpoint';
-function brushOf(name) { return BRUSHES[name] ? name : DEFAULT_BRUSH; }
+const STROKE_BRUSH = 'ballpoint';  // a stroke saved without a brush
+const DEFAULT_BRUSH = 'fineliner'; // the pen's brush on a first visit
+function brushOf(name) { return BRUSHES[name] ? name : STROKE_BRUSH; }
 
 // Small seeded PRNG, so textured and sketchy strokes look the same on every
 // redraw and on every screen of a live session.
@@ -782,7 +788,7 @@ function strokeSketch(c, pts, lw, sharp, seed) {
 function strokeFreehand(c, pts, color, lw, sharp, brush, seed) {
   if (!pts || pts.length === 0) return;
   const name = brushOf(brush);
-  if (name === DEFAULT_BRUSH && !sharp && pts[0].length > 2) { strokePressure(c, pts, color, lw); return; }
+  if (name === STROKE_BRUSH && !sharp && pts[0].length > 2) { strokePressure(c, pts, color, lw); return; }
   const def = BRUSHES[name];
   c.save();
   c.globalCompositeOperation = 'source-over';
@@ -954,6 +960,8 @@ penLayerCtx.setTransform(canvas.width / W, 0, 0, canvas.height / H, 0, 0);
 let penLayerFor = null; // the stroke the frozen layer was built around
 let penPredicted = null; // where the stylus is predicted to be next: drawn, never stored
 function invalidatePenLayer() { penLayerFor = null; }
+// Brushes whose ink is a plain solid line, so a predicted tail matches them.
+const PREDICTED_BRUSHES = new Set(['ballpoint', 'fineliner']);
 
 // A restored context comes back blank and with default settings: redraw the
 // board, rebuild the frozen pen layer, and reload the page's bitmap ink.
@@ -1009,7 +1017,7 @@ function render() {
     ctx.drawImage(penLayer, 0, 0, W, H);
     drawShape(ctx, activeStroke);
     // Plain ink only: a textured or see-through brush would show the join.
-    if (!penStraight && brushOf(activeStroke.brush) === DEFAULT_BRUSH) drawPredicted(ctx, activeStroke);
+    if (!penStraight && PREDICTED_BRUSHES.has(brushOf(activeStroke.brush))) drawPredicted(ctx, activeStroke);
     return;
   }
   penLayerFor = null;
@@ -1584,9 +1592,14 @@ dropdowns.forEach(dd => {
 
 // ─── Brush menu ───
 // The pen draws with one brush at a time; the choice is kept between visits.
-const BRUSH_KEY = 'whiteboard.brush';
+// The key was renamed when the fine pen became the default, so a ball pen
+// saved before then gives way to it once.
+const BRUSH_KEY = 'whiteboard.brush.v2';
 let currentBrush = DEFAULT_BRUSH;
-try { currentBrush = brushOf(localStorage.getItem(BRUSH_KEY)); } catch { /* storage unavailable */ }
+try {
+  const saved = localStorage.getItem(BRUSH_KEY);
+  if (BRUSHES[saved]) currentBrush = saved;
+} catch { /* storage unavailable */ }
 
 // Width a new stroke is drawn at: the slider value scaled for the brush.
 function brushWidth(name) {
@@ -2714,7 +2727,7 @@ function penStart(pos, pressure) {
   activeStroke = {
     id: newId(), type: 'stroke', pts: [penPoint(pos.x, pos.y)],
     color: colorPicker.value, lineWidth: brushWidth(currentBrush),
-    ...(currentBrush !== DEFAULT_BRUSH ? { brush: currentBrush } : {}),
+    ...(currentBrush !== STROKE_BRUSH ? { brush: currentBrush } : {}),
   };
   shapes.push(activeStroke);
   brush = { x: pos.x, y: pos.y };
@@ -3493,6 +3506,22 @@ function resizeCanvas() {
   }
   canvas.style.width = newWidth + 'px';
   canvas.style.height = newHeight + 'px';
+  fitBackingStore(newWidth);
+}
+
+// Give the board one bitmap pixel per screen pixel. A larger bitmap shown
+// smaller (2400 px wide on an iPad that shows the board 2020 px wide) is
+// resampled by the browser, which softens every edge of the ink.
+const MAX_PIXEL_SCALE = 3;
+function fitBackingStore(cssWidth) {
+  const dpr = window.devicePixelRatio || 1;
+  const scale = Math.min(MAX_PIXEL_SCALE, Math.max(0.5, (cssWidth * dpr) / W));
+  const bw = Math.round(W * scale), bh = Math.round(H * scale);
+  if (Math.abs(bw - canvas.width) < 2 && Math.abs(bh - canvas.height) < 2) return;
+  canvas.width = bw; canvas.height = bh;
+  penLayer.width = bw; penLayer.height = bh;
+  invalidatePenLayer();
+  if (pages.length) render();
 }
 
 window.addEventListener('resize', () => {
