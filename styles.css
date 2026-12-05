@@ -948,6 +948,20 @@ canvas:hover {
   text-decoration: underline;
 }
 
+/* Touch-first screens (iPad, tablets): the credit is not a link, so a palm
+   resting on the footer cannot open the browser. */
+@media (hover: none) and (pointer: coarse) {
+  .status-footer a {
+    pointer-events: none;
+    cursor: default;
+  }
+}
+.status-footer a:not([href]) {
+  pointer-events: none;
+  cursor: default;
+  text-decoration: none;
+}
+
 .status-coords {
   font-family: var(--font-mono);
   font-size: 0.68rem;

@@ -3119,6 +3119,15 @@ const FINGER_KEY = 'whiteboard-finger-draw';
 const IS_IPAD = /iPad/.test(navigator.userAgent)
   || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 let stylusSeen = IS_IPAD;
+// The footer credit sits where the palm rests: on an iPad it is plain text,
+// so a resting hand cannot open the website in a new tab.
+if (IS_IPAD) {
+  document.querySelectorAll('.status-footer a').forEach(a => {
+    a.removeAttribute('href');
+    a.removeAttribute('target');
+    a.setAttribute('aria-disabled', 'true');
+  });
+}
 let fingerDraw = false;
 try {
   stylusSeen = stylusSeen || localStorage.getItem(STYLUS_KEY) === '1';
