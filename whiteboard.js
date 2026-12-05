@@ -3,6 +3,7 @@ const canvas = document.getElementById('whiteboard');
 const ctx = canvas.getContext('2d');
 const colorPicker = document.getElementById('colorPicker');
 const brushSize = document.getElementById('brushSize');
+const btnSize = document.getElementById('btnSize');
 const sizeValue = document.getElementById('sizeValue');
 const statusMsg = document.getElementById('statusMsg');
 const statusCoords = document.getElementById('statusCoords');
@@ -134,7 +135,7 @@ let lastY = 0;
 let currentTool = 'pen'; // 'select' | 'pen' | 'eraser' | 'lasso' | 'line' | 'circle' | shapes
 
 // Per-tool sizes
-const toolSizes = { pen: 5, eraser: 20 };
+const toolSizes = { pen: 4, eraser: 20 };
 const toolSizeRange = { pen: { min: 1, max: 50 }, eraser: { min: 5, max: 120 } };
 
 // Lasso state
@@ -620,7 +621,7 @@ function strokePressure(c, pts, color, lw) {
 const BRUSHES = {
   // Fine pen: one even width and solid ink, with no pressure swell, for the
   // crispest handwriting.
-  fineliner:   { label: 'Fine pen',    size: 0.8 },
+  fineliner:   { label: 'Fine pen',    size: 1 },
   ballpoint:   { label: 'Ball pen',    size: 1,   pressure: true },
   calligraphy: { label: 'Calligraphy', size: 2.4, pressure: true },
   marker:      { label: 'Marker',      size: 2.4 },
@@ -1534,10 +1535,12 @@ function syncSizeControl() {
   if (currentTool === 'lasso' || currentTool === 'select') {
     sizeLabel.textContent = currentTool === 'lasso' ? 'Lasso' : 'Select';
     brushSize.disabled = true;
+    btnSize.disabled = true;
     sizeValue.textContent = '—';
     return;
   }
   brushSize.disabled = false;
+  btnSize.disabled = false;
   const sizeKey = (currentTool === 'eraser') ? 'eraser' : 'pen';
   const range = toolSizeRange[sizeKey];
   brushSize.min = range.min;
@@ -2112,13 +2115,40 @@ function applyFill(fill) {
 })();
 
 // ─── Brush Size ───
-brushSize.addEventListener('input', () => {
-  const val = parseInt(brushSize.value, 10);
+function setToolSize(val) {
   const key = currentTool === 'eraser' ? 'eraser' : 'pen';
   toolSizes[key] = val;
+  brushSize.value = val;
   sizeValue.textContent = val + 'px';
   if (currentTool === 'eraser' && lastPointer) updateEraserCursor(lastPointer);
-});
+}
+brushSize.addEventListener('input', () => setToolSize(parseInt(brushSize.value, 10)));
+
+// Clicking the size opens a list of common sizes: 1–10 px for the pen and
+// shapes, wider steps for the eraser. The slider still reaches every size.
+const PEN_SIZE_CHOICES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+const ERASER_SIZE_CHOICES = [10, 20, 30, 40, 60, 80, 120];
+const sizeList = document.getElementById('sizeList');
+function buildSizeList() {
+  const eraser = currentTool === 'eraser';
+  const current = toolSizes[eraser ? 'eraser' : 'pen'];
+  sizeList.replaceChildren();
+  for (const n of eraser ? ERASER_SIZE_CHOICES : PEN_SIZE_CHOICES) {
+    const item = document.createElement('button');
+    item.className = 'template-item size-item' + (n === current ? ' active' : '');
+    const sample = document.createElement('span');
+    sample.className = eraser ? 'size-sample size-sample-dot' : 'size-sample';
+    if (eraser) { const d = Math.max(6, Math.round(n / 5)); sample.style.width = sample.style.height = d + 'px'; }
+    else sample.style.height = n + 'px';
+    const label = document.createElement('span');
+    label.className = 'template-label';
+    label.textContent = n + 'px';
+    item.append(sample, label);
+    item.addEventListener('click', () => { setToolSize(n); closeDropdowns(); });
+    sizeList.appendChild(item);
+  }
+}
+btnSize.addEventListener('click', buildSizeList);
 
 // ─── Custom Color Picker (inside the palette dropdown) ───
 colorPicker.addEventListener('input', () => applyColor(colorPicker.value));

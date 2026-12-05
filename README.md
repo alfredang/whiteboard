@@ -50,7 +50,7 @@ Whiteboard is a lightweight, zero-dependency drawing application designed for cl
 | **Paper styles** | Whiteboard, paper or blackboard surface, each with a blank, lined, dotted or grid pattern; ink is recoloured when switching between light and dark |
 | **Multi-page support** | Add, delete, navigate, and reset pages with live thumbnail previews |
 | **Colour palette** | 26 swatches plus a custom colour picker; applies to the pen and to selected shapes |
-| **Adjustable size** | Per-tool size slider (pen 1–50px, eraser 5–120px) |
+| **Adjustable size** | Per-tool size slider (pen 1–50px, default 4px; eraser 5–120px). Click the px value for a quick list: 1–10px for the pen and shapes, 10–120px for the eraser |
 | **Undo** | Per-page undo history (Ctrl/Cmd+Z, up to 30 states) |
 | **PDF export** | All pages exported as a single landscape PDF document |
 | **Auto-save** | Pages persist to `localStorage` across refreshes |

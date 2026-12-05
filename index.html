@@ -9,7 +9,7 @@
   <meta name="apple-mobile-web-app-title" content="Whiteboard">
   <meta name="theme-color" content="#141418">
   <title>Whiteboard</title>
-  <link rel="stylesheet" href="styles.css?v=14">
+  <link rel="stylesheet" href="styles.css?v=15">
 </head>
 <body>
   <header>
@@ -246,8 +246,17 @@
       <!-- Brush / Eraser size -->
       <div class="size-control">
         <span class="size-label" id="sizeLabel">Pen</span>
-        <input type="range" id="brushSize" min="1" max="50" value="5" title="Size">
-        <span class="size-value" id="sizeValue">5px</span>
+        <input type="range" id="brushSize" min="1" max="50" value="4" title="Size">
+        <div class="dropdown" id="ddSize">
+          <button class="tool-btn dropdown-trigger size-trigger" id="btnSize" title="Pick a size">
+            <span class="size-value" id="sizeValue">4px</span>
+            <span class="caret"></span>
+          </button>
+          <div class="dropdown-panel template-panel size-panel" id="sizePanel">
+            <div class="palette-title">Size</div>
+            <div id="sizeList"></div>
+          </div>
+        </div>
       </div>
 
       <div class="toolbar-divider"></div>
@@ -449,7 +458,7 @@
   <div class="toast" id="toast"></div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/3.0.3/jspdf.umd.min.js"></script>
-  <script src="whiteboard.js?v=27"></script>
+  <script src="whiteboard.js?v=28"></script>
   <script src="live.js?v=5"></script>
 </body>
 </html>
