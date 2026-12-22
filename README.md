@@ -53,9 +53,9 @@ Whiteboard is a lightweight, zero-dependency drawing application designed for cl
 | **Adjustable size** | Per-tool size slider (pen 1–50px, default 4px; eraser 5–120px). Click the px value for a quick list: 1–10px for the pen and shapes, 10–120px for the eraser |
 | **Undo** | Per-page undo history (Ctrl/Cmd+Z, up to 30 states) |
 | **PDF export** | All pages exported as a single landscape PDF document; on an iPad it opens the share sheet (Save to Files, AirDrop, Mail) so the board stays open |
-| **Auto-save** | Pages persist to `localStorage` across refreshes |
+| **Auto-save** | Pages persist to `localStorage` across refreshes, and are saved at once when the app goes to the background, so nothing is lost if iPad Safari reloads the page |
 | **Mouse, touch and stylus** | Pointer events throughout, so strokes continue when the cursor leaves the canvas, and the canvas renders sharply on high-DPI screens. The board keeps its full size when the browser resets the canvas (a Mac waking from sleep, a GPU reset), so a long live session never shrinks into a corner |
-| **Responsive layout** | Adapts to any screen size with smooth animations |
+| **Responsive layout** | Adapts to any screen size with smooth animations. On an iPad the page stays at 100%: no zoom from a pinch, a resting palm or a tap into a text field, so the board always fits the screen |
 
 ## Tech Stack
 
