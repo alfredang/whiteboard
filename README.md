@@ -52,7 +52,7 @@ Whiteboard is a lightweight, zero-dependency drawing application designed for cl
 | **Colour palette** | 26 swatches plus a custom colour picker; applies to the pen and to selected shapes |
 | **Adjustable size** | Per-tool size slider (pen 1–50px, default 4px; eraser 5–120px). Click the px value for a quick list: 1–10px for the pen and shapes, 10–120px for the eraser |
 | **Undo** | Per-page undo history (Ctrl/Cmd+Z, up to 30 states) |
-| **PDF export** | All pages exported as a single landscape PDF document |
+| **PDF export** | All pages exported as a single landscape PDF document; on an iPad it opens the share sheet (Save to Files, AirDrop, Mail) so the board stays open |
 | **Auto-save** | Pages persist to `localStorage` across refreshes |
 | **Mouse, touch and stylus** | Pointer events throughout, so strokes continue when the cursor leaves the canvas, and the canvas renders sharply on high-DPI screens. The board keeps its full size when the browser resets the canvas (a Mac waking from sleep, a GPU reset), so a long live session never shrinks into a corner |
 | **Responsive layout** | Adapts to any screen size with smooth animations |

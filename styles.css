@@ -1435,6 +1435,15 @@ body.is-fullscreen #btnFullscreen .fs-exit { display: block; }
 /* ─── Touch and stylus devices (iPad) ─── */
 html, body { overscroll-behavior: none; }
 
+/* No pinch or double-tap zoom of the page on an iPad: scrolling only. A zoomed
+   page no longer fits the screen. The board itself takes every touch. */
+html { touch-action: pan-x pan-y; }
+
+/* Safari zooms the page in on a text field with type under 16px. */
+@media (pointer: coarse) {
+  .live-input, .live-input.live-link { font-size: 16px; }
+}
+
 /* No text selection, loupe or Copy / Look Up menu anywhere on the board:
    a resting palm or a long press on the page strip or a rail used to select
    the page. iPad Safari obeys only the -webkit- prefix. */

@@ -276,19 +276,28 @@ function persistState() {
     if (Live.isGuest()) return;
   }
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    try {
-      const payload = {
-        surface,
-        pattern,
-        currentPage,
-        pages: pages.map(p => ({ id: p.id, ink: p.ink, shapes: p.shapes })),
-      };
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
-    } catch (err) {
-      // Quota exceeded or storage unavailable — fail silently
-    }
-  }, 250);
+  saveTimer = setTimeout(writeState, 250);
+}
+
+function writeState() {
+  try {
+    const payload = {
+      surface,
+      pattern,
+      currentPage,
+      pages: pages.map(p => ({ id: p.id, ink: p.ink, shapes: p.shapes })),
+    };
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+  } catch (err) {
+    // Quota exceeded or storage unavailable — fail silently
+  }
+}
+
+// Save now instead of in 250 ms: the page may be about to go away.
+function flushState() {
+  if (window.Live && Live.isGuest()) return;
+  clearTimeout(saveTimer);
+  writeState();
 }
 
 function loadPersistedState() {
@@ -968,7 +977,7 @@ const PREDICTED_BRUSHES = new Set(['ballpoint', 'fineliner']);
 // board, rebuild the frozen pen layer, and reload the page's bitmap ink.
 canvas.addEventListener('contextrestored', () => render());
 penLayer.addEventListener('contextrestored', () => { invalidatePenLayer(); render(); });
-inkCanvas.addEventListener('contextrestored', () => {
+function reloadInk() {
   inkCtx.lineCap = 'round';
   inkCtx.lineJoin = 'round';
   const page = pages[currentPage];
@@ -976,7 +985,26 @@ inkCanvas.addEventListener('contextrestored', () => {
   const img = new Image();
   img.onload = () => { inkCtx.clearRect(0, 0, W, H); inkCtx.drawImage(img, 0, 0, W, H); render(); };
   img.src = page.ink;
+}
+inkCanvas.addEventListener('contextrestored', reloadInk);
+
+// iPad Safari can drop a canvas's pixels while the page is out of sight (the
+// app in the background, a PDF or a share sheet over it), and can unload the
+// page altogether. Save the board the moment the page is hidden, and redraw it
+// from that save when the page comes back.
+let inkSavedOnHide = false;
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') {
+    inkSavedOnHide = !isDrawing;
+    if (inkSavedOnHide) commitCurrentPage();
+    flushState();
+  } else {
+    invalidatePenLayer();
+    if (inkSavedOnHide) reloadInk(); else render();
+  }
 });
+window.addEventListener('pagehide', flushState);
+window.addEventListener('pageshow', (e) => { if (e.persisted) { invalidatePenLayer(); reloadInk(); } });
 
 // A short line from the stroke's last point through the browser's predicted
 // stylus positions, so the ink keeps up with the Pencil tip. It is redrawn
@@ -3458,16 +3486,47 @@ function clearCanvas() {
   showToast('Page cleared');
 }
 
+// iPad and iPhone (an iPad reports itself as a Mac, with touch points).
+const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent)
+  || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
 function exportPDF() {
+  if (editing) commitTextEditor();
   commitCurrentPage();
+  flushState(); // saved before anything can take the page away
   const { jsPDF } = window.jspdf;
   const pdf = new jsPDF({ orientation: 'landscape', unit: 'px', format: [W, H] });
   pages.forEach((page, i) => {
     if (i > 0) pdf.addPage([W, H], 'landscape');
     pdf.addImage(page.data, 'PNG', 0, 0, W, H);
   });
-  pdf.save(`whiteboard-${pages.length}pages-${Date.now()}.pdf`);
-  showToast(`Exported ${pages.length} page${pages.length > 1 ? 's' : ''} as PDF`);
+  const name = `whiteboard-${pages.length}pages-${Date.now()}.pdf`;
+  const done = `Exported ${pages.length} page${pages.length > 1 ? 's' : ''} as PDF`;
+  // A download on an iPad replaces the board with the PDF ("View"), or does
+  // so outright in the Home Screen app, and the board reloads on the way
+  // back. The share sheet (Save to Files, AirDrop, Mail) keeps the board open.
+  if (IS_IOS) { sharePDF(pdf.output('blob'), name, done); return; }
+  pdf.save(name);
+  showToast(done);
+}
+
+function sharePDF(blob, name, done) {
+  const file = new File([blob], name, { type: 'application/pdf' });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    navigator.share({ files: [file], title: name })
+      .then(() => showToast(done))
+      .catch(err => { if (!err || err.name !== 'AbortError') openPdfTab(blob, done); });
+    return;
+  }
+  openPdfTab(blob, done);
+}
+
+// Fallback: the PDF in a new tab, so this tab and its board stay put.
+function openPdfTab(blob, done) {
+  const url = URL.createObjectURL(blob);
+  const win = window.open(url, '_blank');
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  showToast(win ? `${done} (opened in a new tab)` : 'Could not open the PDF. Tap Export PDF again');
 }
 
 // ─── Toast ───
@@ -3600,6 +3659,31 @@ if (fsSupported) {
   document.addEventListener('fullscreenchange', syncFullscreen);
   document.addEventListener('webkitfullscreenchange', syncFullscreen);
 }
+
+// ─── Keep the iPad page at 100% ───
+// iPad Safari zooms the whole page in when a text field with small type gets
+// focus (a shape's text, the session code) and stays zoomed after it closes;
+// a two-finger or palm pinch off the board zooms it too. The board then no
+// longer fits the screen. The viewport tag forbids zooming, Safari's pinch
+// gesture is cancelled, and a page found zoomed is snapped back to 100%.
+document.addEventListener('gesturestart', e => e.preventDefault(), { passive: false });
+document.addEventListener('gesturechange', e => e.preventDefault(), { passive: false });
+
+const viewportMeta = document.querySelector('meta[name="viewport"]');
+const VIEWPORT = viewportMeta ? viewportMeta.getAttribute('content') : '';
+function resetZoom() {
+  const vv = window.visualViewport;
+  if (!viewportMeta || !vv || vv.scale <= 1.01) return;
+  if (editableTarget(document.activeElement)) return; // still typing
+  // Rewriting the tag makes Safari apply it again, maximum-scale=1 included.
+  viewportMeta.setAttribute('content', VIEWPORT.replace('initial-scale=1', 'initial-scale=1.0'));
+  requestAnimationFrame(() => viewportMeta.setAttribute('content', VIEWPORT));
+}
+let zoomTimer;
+function resetZoomSoon() { clearTimeout(zoomTimer); zoomTimer = setTimeout(resetZoom, 300); }
+document.addEventListener('focusout', resetZoomSoon);
+window.addEventListener('orientationchange', resetZoomSoon);
+if (window.visualViewport) window.visualViewport.addEventListener('resize', resetZoomSoon);
 
 // ─── Stale copy check ───
 // iPad Safari can keep showing an old copy of the board for a while after an
