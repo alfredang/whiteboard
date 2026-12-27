@@ -32,6 +32,39 @@
         },
         "$other": { ".validate": false }
       }
+    },
+    "cast": {
+      "$room": {
+        ".read": "data.child('meta/created').val() > now - 172800000",
+        ".write": "$room.matches(/^[A-Z2-9]{6}$/) && ((!data.exists() && newData.child('meta/created').val() == now) || (data.exists() && !newData.exists()) || (data.exists() && data.child('meta/created').val() > now - 172800000 && newData.child('meta/created').val() == data.child('meta/created').val()))",
+        "meta": {
+          "created": { ".validate": "newData.isNumber()" },
+          "v": { ".validate": "newData.isNumber()" },
+          "$other": { ".validate": false }
+        },
+        "tablet": {
+          "name": { ".validate": "newData.isString() && newData.val().length < 80" },
+          "on": { ".validate": "newData.isBoolean()" },
+          "t": { ".validate": "newData.isNumber()" },
+          "$other": { ".validate": false }
+        },
+        "page": {
+          "img": { ".validate": "newData.isString() && newData.val().length < 4000000" },
+          "id": { ".validate": "newData.isString() && newData.val().length < 80" },
+          "$num": { ".validate": "newData.isNumber()" }
+        },
+        "live": {
+          "c": { ".validate": "newData.isString() && newData.val().length < 16" },
+          "p": {
+            "$chunk": { ".validate": "newData.isString() && newData.val().length < 40000" }
+          },
+          "$num": { ".validate": "newData.isNumber()" }
+        },
+        "viewers": {
+          "$client": { ".validate": "newData.isBoolean()" }
+        },
+        "$other": { ".validate": false }
+      }
     }
   }
 }

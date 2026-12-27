@@ -178,6 +178,8 @@ Live sessions use Firebase Realtime Database in project `edtools-whiteboard-asia
 - a room locks 48 hours after it was created;
 - the host's **End session** deletes the room.
 
+The same file also holds the rules for `cast/` rooms (a tablet's page shown to viewers), with the same 6-character code and 48-hour limit. The web board itself does not use them.
+
 Deploy rule changes with `firebase deploy --only database`. The Firebase SDK, the QR library and the QR scanner (jsQR, used where the browser has no built-in BarcodeDetector, as on iPad Safari) load only when needed, so the board still works offline as before.
 
 A device that joins shows the host's board and leaves its own saved board untouched. Undo is shared: Ctrl+Z on the PC takes back the last stroke drawn on the iPad. Every device follows the page the last person switched to.
