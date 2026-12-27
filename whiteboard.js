@@ -2272,7 +2272,9 @@ function openBoxEditor(box) {
   shapeTextEditor.style.top = (r.top + padY) + 'px';
   shapeTextEditor.style.width = Math.max(20, r.width - padX * 2) + 'px';
   shapeTextEditor.style.height = Math.max(20, r.height - padY * 2) + 'px';
-  shapeTextEditor.style.fontSize = (SHAPE_FONT_PX * r.sy) + 'px';
+  // Under 16px, iPad Safari zooms the page in on the field and stays there.
+  const minType = matchMedia('(pointer: coarse)').matches ? 16 : 0;
+  shapeTextEditor.style.fontSize = Math.max(minType, SHAPE_FONT_PX * r.sy) + 'px';
   shapeTextEditor.style.color = box.color;
   shapeTextEditor.value = box.text || '';
   shapeTextEditor.classList.add('visible');
@@ -3661,29 +3663,19 @@ if (fsSupported) {
 }
 
 // ─── Keep the iPad page at 100% ───
-// iPad Safari zooms the whole page in when a text field with small type gets
-// focus (a shape's text, the session code) and stays zoomed after it closes;
-// a two-finger or palm pinch off the board zooms it too. The board then no
-// longer fits the screen. The viewport tag forbids zooming, Safari's pinch
-// gesture is cancelled, and a page found zoomed is snapped back to 100%.
-document.addEventListener('gesturestart', e => e.preventDefault(), { passive: false });
-document.addEventListener('gesturechange', e => e.preventDefault(), { passive: false });
-
-const viewportMeta = document.querySelector('meta[name="viewport"]');
-const VIEWPORT = viewportMeta ? viewportMeta.getAttribute('content') : '';
-function resetZoom() {
-  const vv = window.visualViewport;
-  if (!viewportMeta || !vv || vv.scale <= 1.01) return;
-  if (editableTarget(document.activeElement)) return; // still typing
-  // Rewriting the tag makes Safari apply it again, maximum-scale=1 included.
-  viewportMeta.setAttribute('content', VIEWPORT.replace('initial-scale=1', 'initial-scale=1.0'));
-  requestAnimationFrame(() => viewportMeta.setAttribute('content', VIEWPORT));
-}
-let zoomTimer;
-function resetZoomSoon() { clearTimeout(zoomTimer); zoomTimer = setTimeout(resetZoom, 300); }
-document.addEventListener('focusout', resetZoomSoon);
-window.addEventListener('orientationchange', resetZoomSoon);
-if (window.visualViewport) window.visualViewport.addEventListener('resize', resetZoomSoon);
+// A zoomed page no longer fits the screen. Pinch zoom is turned off by the
+// touch-action rule in styles.css, text fields use 16px type (Safari zooms in on
+// smaller type), and Safari's own pinch gesture is cancelled here.
+// Safari gives a page no way to reset its zoom, so if it is zoomed all the same
+// the pinch is allowed again until the page is back at 100%.
+// (Widths are compared because Safari can leave visualViewport.scale out of date.)
+const pageZoomed = () => !!window.visualViewport
+  && window.visualViewport.width < document.documentElement.clientWidth * 0.99;
+function blockPinch(e) { if (!pageZoomed()) e.preventDefault(); }
+document.addEventListener('gesturestart', blockPinch, { passive: false });
+document.addEventListener('gesturechange', blockPinch, { passive: false });
+function syncPageZoom() { document.documentElement.classList.toggle('page-zoomed', pageZoomed()); }
+if (window.visualViewport) window.visualViewport.addEventListener('resize', syncPageZoom);
 
 // ─── Stale copy check ───
 // iPad Safari can keep showing an old copy of the board for a while after an

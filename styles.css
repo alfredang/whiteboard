@@ -1050,7 +1050,6 @@ canvas.pen-cursor {
   border: 1px solid var(--border-focus);
   border-radius: 12px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-  touch-action: manipulation;
   user-select: none;
   -webkit-user-select: none;
 }
@@ -1436,8 +1435,15 @@ body.is-fullscreen #btnFullscreen .fs-exit { display: block; }
 html, body { overscroll-behavior: none; }
 
 /* No pinch or double-tap zoom of the page on an iPad: scrolling only. A zoomed
-   page no longer fits the screen. The board itself takes every touch. */
-html { touch-action: pan-x pan-y; }
+   page no longer fits the screen. The board itself takes every touch.
+   Set on every element, not only on html: iPad Safari starts again from
+   "auto" inside each scrolling box, so a palm on the page strip or a side rail
+   could still zoom the page. "manipulation" allows a pinch, so it is not used. */
+* { touch-action: pan-x pan-y; }
+
+/* Should the page end up zoomed all the same, a pinch must be able to undo it. */
+html.page-zoomed, html.page-zoomed * { touch-action: pan-x pan-y pinch-zoom; }
+html.page-zoomed canvas { touch-action: pinch-zoom; }
 
 /* Safari zooms the page in on a text field with type under 16px. */
 @media (pointer: coarse) {
@@ -1461,7 +1467,6 @@ input, textarea, [contenteditable="true"] {
 canvas { -webkit-touch-callout: none; }
 
 button, .tool-btn, .btn, .swatch, .page-thumb {
-  touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
 }
 

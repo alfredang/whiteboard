@@ -33,6 +33,11 @@
   const SCAN_LIB = 'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js';
   const HOST_KEY = 'whiteboard.live.host';
   const LIVE_TICK_MS = 60;
+  const LAST_KEY = 'whiteboard.live.last';     // { code, t }: the session this device was last in
+  const LAST_MAX_MS = 12 * 60 * 60 * 1000;     // …and how long the board rejoins it by itself
+  const ASLEEP_MS = 5000;     // out of sight (or frozen) this long: the connection is taken as dead
+  const STUCK_MS = 12000;     // still not connected after this long: start a new connection
+  const NET_TIMEOUT_MS = 12000;
 
   let fb = null;        // Firebase database functions, once loaded
   let db = null;
@@ -52,6 +57,15 @@
   let tickTimer = null;
   let deviceCount = 0;
   let online = false;
+  let joining = 0;        // the join under way (0 when none); a cancelled join finds it changed
+  let joinSeq = 0;
+  let waiting = null;     // { code, tries, timer }: a join to repeat, the network being down
+  let leaving = false;    // a guest on its way out: still showing the host's board until the reload
+  let hiddenAt = 0;
+  let lastTick = 0;
+  let lastConnect = 0;    // when this device last (re)opened its connection or was seen online
+  let presenceTimer = null;
+  let seenClients = new Set(); // devices already announced, so one that wakes up is not "joining" again
 
   // ─── Wire format ───
   // Points travel as one compact string ("x,y,p;x,y,p") instead of nested
@@ -191,6 +205,7 @@
   // up page switches that arrived mid-stroke.
   function tick() {
     if (!room || !room.ready) return;
+    checkConnection();
     if (pendingCur !== null) {
       followCur();
       // A switch to a page that never turns up (it was deleted again) is dropped.
@@ -489,6 +504,96 @@
     fb = dbMod;
   }
 
+  // ─── Staying connected ───
+  // An iPad that locks, sleeps or switches app freezes the page and drops its
+  // connection without telling it, so on waking the page can go on believing it
+  // is connected. Opening a new connection at once brings the session back;
+  // everything drawn meanwhile, on either side, is sent when it opens.
+  function reconnect() {
+    if (!room) return;
+    lastConnect = Date.now();
+    fb.goOffline(db);
+    fb.goOnline(db);
+  }
+
+  function checkConnection() {
+    const now = Date.now();
+    const gap = now - lastTick;
+    lastTick = now;
+    if (document.visibilityState !== 'visible') return; // a hidden page's timers run late anyway
+    if (gap > ASLEEP_MS) reconnect();                   // the page was frozen
+    else if (online) lastConnect = now;
+    else if (now - lastConnect > STUCK_MS) reconnect();
+  }
+
+  function wake() {
+    const away = hiddenAt ? Date.now() - hiddenAt : 0;
+    hiddenAt = 0;
+    lastTick = Date.now();
+    if (waiting) retryJoin();
+    else if (room && (away > ASLEEP_MS || !online)) reconnect();
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); if (room) rememberSession(room.code); }
+    else wake();
+  });
+  window.addEventListener('pageshow', (e) => { if (e.persisted) wake(); });
+  window.addEventListener('online', () => { if (waiting) retryJoin(); else reconnect(); }); // a change of network too
+
+  // List this device as connected. The server takes the entry away when it
+  // notices the old connection is gone, which can be a minute after the device
+  // came back on a new one: the presence listener then puts it back.
+  function markPresent() {
+    if (!room || !online) return;
+    const me = fb.child(room.ref, `presence/${CLIENT_TAG}`);
+    fb.onDisconnect(me).remove().catch(() => {});
+    fb.set(me, true).catch(() => {});
+  }
+
+  // The session is remembered on the device, so a board that iPadOS has closed
+  // in the background goes back into it when opened again without the QR code.
+  function rememberSession(code) {
+    try { localStorage.setItem(LAST_KEY, JSON.stringify({ code, t: Date.now() })); } catch { /* storage unavailable */ }
+  }
+  function forgetSession() {
+    try { localStorage.removeItem(LAST_KEY); } catch { /* storage unavailable */ }
+  }
+  function lastSession() {
+    try {
+      const last = JSON.parse(localStorage.getItem(LAST_KEY));
+      return last && CODE_RE.test(last.code) && Date.now() - last.t < LAST_MAX_MS ? last.code : null;
+    } catch { return null; }
+  }
+
+  // No network yet (common in the first seconds after an iPad wakes): keep the
+  // code and go on trying until it works or someone cancels.
+  function waitToJoin(code) {
+    const tries = waiting && waiting.code === code ? waiting.tries + 1 : 1;
+    stopWaiting();
+    waiting = { code, tries, timer: setTimeout(retryJoin, Math.min(15000, 2000 * tries)) };
+    setUrlCode(code);
+    if (tries === 1) showToast(`No connection. Joining session ${code} as soon as it is back`);
+  }
+  function stopWaiting() {
+    if (waiting) clearTimeout(waiting.timer);
+    waiting = null;
+  }
+  function retryJoin() { if (waiting && !room) join(waiting.code); }
+  function cancelJoin() {
+    joining = 0;
+    stopWaiting();
+    forgetSession();
+    setUrlCode(null);
+    renderPanel();
+  }
+
+  // Offline, a database read or the SDK download can hang without ever failing.
+  function withTimeout(promise) {
+    let timer;
+    const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timed out')), NET_TIMEOUT_MS); });
+    return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+  }
+
   function makeCode() {
     const bytes = new Uint8Array(6);
     crypto.getRandomValues(bytes);
@@ -502,6 +607,7 @@
   // Put this device's board online as a new room.
   async function start() {
     if (room) return;
+    if (waiting || joining) cancelJoin();
     setBusy('Starting…');
     try {
       await loadSdk();
@@ -563,23 +669,33 @@
 
   // Open an existing room and show its board in place of this device's own.
   async function join(rawCode) {
-    if (room) return;
     const code = String(rawCode || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (room || joining) return;
     if (!CODE_RE.test(code)) { showToast('Enter the 6-character session code'); return; }
-    setBusy('Joining…');
+    if (waiting && waiting.code !== code) stopWaiting();
+    const attempt = joining = ++joinSeq;
+    if (!waiting) setBusy('Joining…'); // a repeat keeps its own panel, with Cancel
     try {
-      await loadSdk();
+      await withTimeout(loadSdk());
       const ref = fb.ref(db, `rooms/${code}`);
       let head;
       try {
-        const [o, s, c] = await Promise.all([
+        fb.goOffline(db); fb.goOnline(db); // never read over a connection left from before a sleep
+        const [o, s, c] = await withTimeout(Promise.all([
           fb.get(fb.child(ref, 'order')), fb.get(fb.child(ref, 'sp')), fb.get(fb.child(ref, 'cur')),
-        ]);
+        ]));
         head = { order: o.val(), sp: s.val(), cur: c.val() };
       } catch (err) {
-        head = null; // unreadable: no such room, or it is past its 48 hours
+        // Refused: no such room, or it is past its 48 hours. Any other failure
+        // is the network, and says nothing about the session.
+        if (!/permission/i.test(String(err && (err.code || err.message)))) throw err;
+        head = null;
       }
+      if (attempt !== joining) return; // cancelled meanwhile
       if (!head || !head.order) {
+        joining = 0;
+        stopWaiting();
+        forgetSession();
         showToast('Session not found. It may have ended');
         setUrlCode(null);
         setBusy(null);
@@ -592,6 +708,7 @@
       if (editing) cancelTextEditor();
       if (isDrawing) abortDraw();
       const host = isHostOf(code);
+      stopWaiting();
       synced = new Map();
       orderSynced = head.order;
       pages = head.order.split(',').filter(Boolean).map(blankPage);
@@ -605,11 +722,12 @@
       else spSynced = surface + '|' + pattern;
       showToast(`Joined live session ${code}`);
     } catch (err) {
-      console.error('[live] join failed', err);
-      showToast('Could not join. Check the internet connection');
+      if (attempt !== joining) return;
+      console.warn('[live] join failed, will retry', err);
+      if (!room) waitToJoin(code);
     }
+    joining = 0;
     setBusy(null);
-    renderPanel();
   }
 
   function enter(code, host) {
@@ -625,23 +743,29 @@
       fb.onValue(fb.child(ref, 'sp'), snap => remoteSp(snap.val()), onErr),
       fb.onValue(fb.child(ref, 'cur'), snap => remoteCur(snap.val()), onErr),
       fb.onValue(fb.child(ref, 'presence'), snap => {
-        const n = snap.exists() ? Object.keys(snap.val()).length : 0;
-        if (n > deviceCount && deviceCount > 0) showToast(`Device joined: ${n} connected`);
+        if (!online) return; // the count while reconnecting means nothing
+        if (!snap.hasChild(CLIENT_TAG)) {
+          clearTimeout(presenceTimer);
+          presenceTimer = setTimeout(markPresent, 1000);
+        }
+        const ids = snap.exists() ? Object.keys(snap.val()) : [];
+        const n = ids.length;
+        const arrived = ids.some(id => !seenClients.has(id));
+        ids.forEach(id => seenClients.add(id));
+        if (arrived && n > deviceCount && deviceCount > 0) showToast(`Device joined: ${n} connected`);
         deviceCount = n;
         renderPanel();
       }, onErr),
       fb.onValue(fb.ref(db, '.info/connected'), snap => {
         online = snap.val() === true;
-        if (online && room) {
-          const me = fb.child(room.ref, `presence/${CLIENT_TAG}`);
-          fb.onDisconnect(me).remove();
-          fb.set(me, true).catch(() => {});
-        }
+        if (online) markPresent();
         renderPanel();
       }),
     );
+    lastTick = lastConnect = Date.now();
     tickTimer = setInterval(tick, LIVE_TICK_MS);
     setUrlCode(code);
+    rememberSession(code);
     document.body.classList.add('live-on');
     renderPanel();
   }
@@ -651,10 +775,13 @@
     const old = room;
     room = null;
     clearInterval(tickTimer);
+    clearTimeout(presenceTimer);
+    forgetSession();
     old.unsubs.forEach(f => f());
     old.subs.forEach(un => un.forEach(f => f()));
     try { fb.remove(fb.child(old.ref, `presence/${CLIENT_TAG}`)).catch(() => {}); } catch { /* offline */ }
     deviceCount = 0;
+    seenClients = new Set();
     pendingCur = null;
     synced = new Map();
     document.body.classList.remove('live-on');
@@ -673,6 +800,7 @@
       persistState();
       renderPanel();
     } else {
+      leaving = true; // so the reload does not save the host's board over this device's own
       setTimeout(() => location.reload(), message ? 1600 : 0);
     }
   }
@@ -720,12 +848,21 @@
   function renderPanel() {
     btnLive.classList.toggle('active', !!room);
     btnLive.title = room ? `Live session ${room.code}` : 'Live session: draw from an iPad or another device';
-    liveCount.hidden = !room;
-    liveCount.textContent = deviceCount > 1 ? String(deviceCount) : '';
-    liveCount.classList.toggle('offline', !!room && !online);
+    liveCount.hidden = !room && !waiting;
+    liveCount.textContent = room && deviceCount > 1 ? String(deviceCount) : '';
+    liveCount.classList.toggle('offline', !!waiting || (!!room && !online));
 
     if (busy) {
       panel.innerHTML = `<div class="live-busy">${busy}</div>`;
+      return;
+    }
+    if (!room && waiting) {
+      panel.innerHTML = `
+        <div class="palette-title">Live session</div>
+        <div class="live-code">${waiting.code}</div>
+        <div class="live-status offline"><span class="live-dot"></span>No connection. Trying to join again…</div>
+        <button class="btn live-wide" id="liveCancel">Cancel</button>`;
+      panel.querySelector('#liveCancel').addEventListener('click', cancelJoin);
       return;
     }
     if (!room) {
@@ -971,14 +1108,15 @@
 
   window.Live = {
     localChanged,
-    isGuest: () => !!room && !room.host,
+    isGuest: () => leaving || (!!room && !room.host),
     isLive: () => !!room,
     start, join, leave, end,
   };
 
   renderPanel();
 
-  // A link with ?join=CODE (the QR code) goes straight into the session.
-  const wanted = new URL(location.href).searchParams.get('join');
+  // A link with ?join=CODE (the QR code) goes straight into the session, and a
+  // board opened again without one goes back to the session it was in.
+  const wanted = new URL(location.href).searchParams.get('join') || lastSession();
   if (wanted) join(wanted);
 })();
